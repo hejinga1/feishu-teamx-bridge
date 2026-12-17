@@ -1,0 +1,29 @@
+services:
+  bridge:
+    build: .
+    image: feishu-teamx-bridge:0.2.0
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      BRIDGE_DATABASE_URL: sqlite:////app/data/bridge.db
+      BRIDGE_DATA_DIR: /app/data
+    volumes:
+      - bridge-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  bridge-data:

@@ -1,0 +1,35 @@
+app/
+  main.py
+  config.py
+  crypto.py
+  database.py
+  models.py
+  schemas.py
+  security.py
+  service.py
+  worker.py
+  connectors/
+    __init__.py
+    feishu.py
+    teamx.py
+  web/
+    index.html
+    app.js
+    styles.css
+tests/
+  conftest.py
+  test_security.py
+  test_feishu_connector.py
+  test_service.py
+  test_admin.py
+  test_e2e.py
+scripts/
+  generate_key.py
+  run_dev.ps1
+Dockerfile
+docker-compose.yml
+README.md
+docs/
+  feishu-setup.md
+  teamx-setup.md
+  api.md
