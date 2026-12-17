@@ -12,7 +12,9 @@ Authorization: Bearer <BRIDGE_ADMIN_TOKEN>
 GET /health
 ```
 
-## 飞书回调
+## 飞书消息接收
+
+默认使用 WebSocket 长连接，不需要 HTTP 回调地址。连接使用官方 `lark-oapi` SDK，在独立子进程中运行，主服务通过本机管道接收事件。
 
 ```http
 POST /webhook/feishu/{connection_id}
@@ -21,6 +23,16 @@ X-Lark-Request-Timestamp: ...
 X-Lark-Request-Nonce: ...
 X-Lark-Signature: ...
 ```
+
+以上接口仅用于兼容旧版 Webhook 模式；当连接配置为 `websocket` 时返回 HTTP 409。
+
+## 长连接状态
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/admin/api/feishu/status` | 返回 `mode`、`ready`、`process_alive` 和错误原因 |
+| POST | `/admin/api/feishu/restart` | 停止并重新启动当前长连接 |
+| POST | `/admin/api/shutdown` | 仅本机、需管理令牌；排空已接收消息后请求优雅关机，未排空时返回 `409` 且不退出 |
 
 ## 连接
 
@@ -44,7 +56,8 @@ X-Lark-Signature: ...
   "teamx_workspace_id": "<workspace UUID>",
   "feishu_app_id": "cli_xxx",
   "feishu_app_secret": "<secret>",
-  "feishu_verification_token": "<token>",
+  "event_type": "websocket",
+  "feishu_verification_token": "<only for legacy webhook>",
   "feishu_encrypt_key": "<key>",
   "feishu_bot_open_id": "ou_xxx",
   "default_agent_id": "<agent UUID>",

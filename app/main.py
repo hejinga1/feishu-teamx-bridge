@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings, get_settings
 from .connectors.feishu_callback import FeishuCallbackError, decode_callback, verify_signature
 from .database import init_db, session
+from .feishu_manager import FeishuConnectionManager
 from .schemas import ConnectionCreate, ConnectionTest, ConnectionUpdate
 from .security import require_admin
 from .service import BridgeService
@@ -23,27 +24,41 @@ from .worker import BridgeWorker
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None, *, start_worker: bool = True) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, start_worker: bool = True, start_feishu: bool = True
+) -> FastAPI:
     settings = settings or get_settings()
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_db(settings)
         app.state.service = BridgeService(settings)
         app.state.worker = BridgeWorker(settings, app.state.service)
+        app.state.feishu = FeishuConnectionManager()
+        feishu_task = None
+        if start_feishu:
+            feishu_task = asyncio.create_task(
+                app.state.feishu.supervision_loop(settings, app.state.service)
+            )
         worker_task = None
         if start_worker:
             worker_task = asyncio.create_task(app.state.worker.run())
         try:
             yield
         finally:
+            if feishu_task:
+                feishu_task.cancel()
+                await asyncio.gather(feishu_task, return_exceptions=True)
+            while not await app.state.feishu.stop():
+                logger.warning("飞书消息尚未处理完，服务继续运行并等待排空；可稍后重试停止")
+                await asyncio.sleep(1)
             app.state.worker.stop()
             if worker_task:
                 await worker_task
 
     app = FastAPI(
         title="飞书—TeamX 数字员工桥接服务",
-        version="0.2.0",
-        description="公司内网自托管版：飞书机器人接入 TeamX 数字员工/数字团队",
+        version="0.3.4",
+        description="个人本地运行版：飞书机器人接入 TeamX 数字员工/数字团队",
         lifespan=lifespan,
     )
     app.state.settings = settings
@@ -67,16 +82,22 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
     async def health(request: Request):
         with session(settings) as conn:
             db_ok = conn.execute("SELECT 1").fetchone()[0] == 1
+        connections = request.app.state.service.list_connections()
+        event_type = connections[0].get("event_type") if connections else None
         return {
             "status": "ok" if db_ok else "degraded",
             "database": "ok" if db_ok else "error",
             "version": app.version,
+            "feishu_event_type": event_type,
+            "feishu_long_connection": getattr(request.app.state.feishu, "status", lambda: {"mode": "disabled"})(),
         }
 
     @app.post("/webhook/feishu/{connection_id}")
     async def feishu_webhook(connection_id: str, request: Request):
-        body = await request.body()
         connection = load_connection_body_for_webhook(settings, connection_id)
+        if connection.get("event_type") == "websocket":
+            raise HTTPException(status_code=409, detail="当前连接使用 WebSocket 长连接，不接收 Webhook")
+        body = await request.body()
         secret_box = request.app.state.service.secret_box
         for secret_key in ("feishu_verification_token", "feishu_encrypt_key"):
             if connection.get(secret_key):
@@ -167,9 +188,34 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
                 connection = request.app.state.service.update_connection(
                     connection_id, ConnectionUpdate(feishu_bot_open_id=identity["open_id"])
                 )
+            request.app.state.feishu._key = ""
             return {**identity, "saved": bool(identity.get("open_id"))}
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @admin.get("/feishu/status")
+    async def feishu_status(request: Request):
+        await request.app.state.feishu.reconcile(request.app.state.settings, request.app.state.service)
+        return request.app.state.feishu.status()
+
+    @admin.post("/feishu/restart")
+    async def feishu_restart(request: Request):
+        return await request.app.state.feishu.restart(request.app.state.settings, request.app.state.service)
+
+    @admin.post("/shutdown", status_code=202)
+    async def shutdown_service(request: Request):
+        if request.client is None or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
+            raise HTTPException(status_code=403, detail="关机接口仅允许本机访问")
+        shutdown_callback = getattr(request.app.state, "shutdown_callback", None)
+        if not callable(shutdown_callback):
+            raise HTTPException(status_code=503, detail="当前服务未启用受控关机接口")
+        if not await request.app.state.feishu.stop():
+            raise HTTPException(
+                status_code=409,
+                detail="飞书消息尚未处理完，服务保持运行；请稍后重试停止",
+            )
+        shutdown_callback()
+        return {"shutdown_requested": True}
 
     @admin.get("/tasks")
     async def tasks(
@@ -218,7 +264,7 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
 def load_connection_body_for_webhook(settings: Settings, connection_id: str):
     with session(settings) as conn:
         row = conn.execute(
-            "SELECT id, feishu_verification_token, feishu_encrypt_key, is_active "
+            "SELECT id, event_type, feishu_verification_token, feishu_encrypt_key, is_active "
             "FROM connections WHERE id = ?",
             (connection_id,),
         ).fetchone()

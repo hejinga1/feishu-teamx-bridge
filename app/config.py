@@ -29,10 +29,17 @@ class Settings(BaseSettings):
         ".png,.jpg,.jpeg,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
     )
     feishu_base_url: str = "https://open.feishu.cn"
+    feishu_reconnect_interval_seconds: float = 2.0
+    feishu_reconnect_max_seconds: float = 30.0
     request_timeout_seconds: float = 30.0
     log_level: str = "INFO"
 
-    @field_validator("worker_poll_seconds", "request_timeout_seconds")
+    @field_validator(
+        "worker_poll_seconds",
+        "request_timeout_seconds",
+        "feishu_reconnect_interval_seconds",
+        "feishu_reconnect_max_seconds",
+    )
     @classmethod
     def positive_seconds(cls, value: float) -> float:
         if value <= 0:

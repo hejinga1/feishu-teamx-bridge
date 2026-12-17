@@ -10,4 +10,4 @@ if (-not (Test-Path ".env")) {
 }
 
 $env:PYTHONPATH = (Get-Location).Path
-& ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
+& ".venv\Scripts\python.exe" -m app.server --host 127.0.0.1 --port 8080

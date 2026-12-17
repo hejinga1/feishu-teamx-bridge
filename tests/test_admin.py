@@ -50,6 +50,68 @@ async def test_connection_crud_and_secret_hiding(client, settings):
     assert duplicate.status_code == 409
 
 
+async def test_update_preserves_or_replaces_callback_secrets(client, settings):
+    from app.crypto import SecretBox
+
+    created = await create_connection(client)
+    box = SecretBox(settings)
+    updated = await client.patch(
+        f"/admin/api/connections/{created['id']}",
+        json={"name": "仅修改名称"},
+    )
+    assert updated.status_code == 200
+    with session(settings) as conn:
+        stored = conn.execute(
+            "SELECT feishu_verification_token, feishu_encrypt_key FROM connections"
+        ).fetchone()
+    assert box.decrypt(stored["feishu_verification_token"]) == VERIFY_TOKEN
+    assert box.decrypt(stored["feishu_encrypt_key"]) == ENCRYPT_KEY
+
+    replaced = await client.patch(
+        f"/admin/api/connections/{created['id']}",
+        json={"feishu_verification_token": "new-verify", "feishu_encrypt_key": "new-encrypt"},
+    )
+    assert replaced.status_code == 200
+    with session(settings) as conn:
+        stored = conn.execute(
+            "SELECT feishu_verification_token, feishu_encrypt_key FROM connections"
+        ).fetchone()
+    assert box.decrypt(stored["feishu_verification_token"]) == "new-verify"
+    assert box.decrypt(stored["feishu_encrypt_key"]) == "new-encrypt"
+
+
+async def test_update_preserves_callback_secrets_when_fields_are_blank(client, settings):
+    from app.crypto import SecretBox
+
+    created = await create_connection(client)
+    box = SecretBox(settings)
+    updated = await client.patch(
+        f"/admin/api/connections/{created['id']}",
+        json={"name": "修改名称", "feishu_verification_token": "", "feishu_encrypt_key": ""},
+    )
+    assert updated.status_code == 200
+    with session(settings) as conn:
+        stored = conn.execute(
+            "SELECT feishu_verification_token, feishu_encrypt_key FROM connections"
+        ).fetchone()
+    assert box.decrypt(stored["feishu_verification_token"]) == VERIFY_TOKEN
+    assert box.decrypt(stored["feishu_encrypt_key"]) == ENCRYPT_KEY
+
+
+async def test_webhook_mode_is_checked_for_requested_connection(client):
+    created = await create_connection(client)
+    response = await client.patch(
+        f"/admin/api/connections/{created['id']}", json={"event_type": "websocket"}
+    )
+    assert response.status_code == 200
+    missing = await client.post("/webhook/feishu/does-not-exist", json={"challenge": "abc"})
+    assert missing.status_code == 404
+    mismatch = await client.post(
+        f"/webhook/feishu/{created['id']}", json={"challenge": "abc"}
+    )
+    assert mismatch.status_code == 409
+
+
 async def test_webhook_challenge_and_bad_signature(client):
     created = await create_connection(client)
     response = await client.post(f"/webhook/feishu/{created['id']}", json={"challenge": "abc", "token": "wrong"})

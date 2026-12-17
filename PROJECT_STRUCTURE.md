@@ -1,5 +1,7 @@
 app/
   main.py
+  server.py
+  feishu_manager.py
   config.py
   crypto.py
   database.py
@@ -11,6 +13,8 @@ app/
   connectors/
     __init__.py
     feishu.py
+    feishu_callback.py
+    feishu_ws.py
     teamx.py
   web/
     index.html
@@ -18,18 +22,29 @@ app/
     styles.css
 tests/
   conftest.py
-  test_security.py
-  test_feishu_connector.py
-  test_service.py
   test_admin.py
+  test_database_migration.py
   test_e2e.py
+  test_feishu_connector.py
+  test_feishu_ws.py
+  test_onboard.py
+  test_result_delivery.py
+  test_result_urls.py
+  test_security.py
+  test_server.py
+  test_service.py
 scripts/
   generate_key.py
   run_dev.ps1
+  package_release.py
 Dockerfile
 docker-compose.yml
 README.md
+AGENTS.md
+ONBOARDING_FOR_AGENT.md
+DELIVERY.md
 docs/
+  agent-onboarding.md
   feishu-setup.md
   teamx-setup.md
   api.md

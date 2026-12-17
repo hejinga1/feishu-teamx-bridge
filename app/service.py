@@ -44,10 +44,11 @@ class BridgeService:
         with session(self.settings) as conn:
             rows = conn.execute(
                 """SELECT id, name, teamx_base_url, teamx_workspace_id,
-                          feishu_app_id, feishu_bot_open_id, feishu_bot_name, default_agent_id, default_agent_name,
+                          feishu_app_id, feishu_bot_open_id, event_type, feishu_bot_name, default_agent_id, default_agent_name,
                           default_squad_id, default_squad_name, route_mode,
                           allowed_chat_ids_json, allowed_open_ids_json, is_active,
                           feishu_verification_token != '' AS feishu_secret_configured,
+                          feishu_app_secret_encrypted != '' AS feishu_app_secret_configured,
                           created_at, updated_at
                    FROM connections ORDER BY created_at DESC"""
             ).fetchall()
@@ -71,7 +72,7 @@ class BridgeService:
             if existing:
                 raise HTTPException(
                     status_code=409,
-                    detail="单公司内网版仅允许一个飞书—TeamX 连接；请编辑现有连接",
+                    detail="每个本地实例仅允许一个飞书—TeamX 连接；请编辑现有连接",
                 )
             connection_id = new_id()
             if values["feishu_verification_token"]:
@@ -84,10 +85,10 @@ class BridgeService:
                 """INSERT INTO connections(
                        id, name, teamx_base_url, teamx_token_encrypted, teamx_workspace_id,
                        feishu_app_id, feishu_app_secret_encrypted, feishu_verification_token,
-                       feishu_encrypt_key, feishu_bot_open_id, feishu_bot_name, default_agent_id, default_agent_name,
+                       feishu_encrypt_key, event_type, feishu_bot_open_id, feishu_bot_name, default_agent_id, default_agent_name,
                        default_squad_id, default_squad_name, route_mode,
                        allowed_chat_ids_json, allowed_open_ids_json, is_active)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     connection_id,
                     values["name"],
@@ -98,6 +99,7 @@ class BridgeService:
                     self.secret_box.encrypt(values["feishu_app_secret"]),
                     values["feishu_verification_token"],
                     values["feishu_encrypt_key"],
+                    values["event_type"],
                     values["feishu_bot_open_id"],
                     values["feishu_bot_name"],
                     values["default_agent_id"],
@@ -115,6 +117,11 @@ class BridgeService:
 
     def update_connection(self, connection_id: str, payload: ConnectionUpdate) -> dict[str, Any]:
         updates = payload.model_dump(exclude_unset=True)
+        # Empty credential inputs mean "keep existing" in the admin UI. Do not
+        # let blank callback fields erase legacy Webhook verification settings.
+        for secret_field in ("feishu_verification_token", "feishu_encrypt_key"):
+            if updates.get(secret_field) == "":
+                updates.pop(secret_field)
         with session(self.settings) as conn:
             current = conn.execute(
                 "SELECT * FROM connections WHERE id = ?", (connection_id,)
@@ -152,13 +159,14 @@ class BridgeService:
             mutable = [
                 "name", "teamx_base_url", "teamx_token_encrypted", "teamx_workspace_id",
                 "feishu_app_id", "feishu_app_secret_encrypted",
-                "feishu_bot_open_id", "feishu_bot_name", "default_agent_id", "default_agent_name",
+                "event_type", "feishu_bot_open_id", "feishu_bot_name", "default_agent_id", "default_agent_name",
                 "default_squad_id", "default_squad_name", "route_mode", "allowed_chat_ids_json",
                 "allowed_open_ids_json", "is_active",
             ]
             for secret_key in ("feishu_verification_token", "feishu_encrypt_key"):
                 merged[secret_key] = self.secret_box.encrypt(merged[secret_key]) if merged[secret_key] else ""
-            assignments = ", ".join(f"{key} = ?" for key in mutable + ["feishu_verification_token", "feishu_encrypt_key"])
+            secret_columns = ["feishu_verification_token", "feishu_encrypt_key"]
+            assignments = ", ".join(f"{key} = ?" for key in mutable + secret_columns)
             values = [int(merged[key]) if key == "is_active" else merged[key] for key in mutable]
             values.extend([merged["feishu_verification_token"], merged["feishu_encrypt_key"]])
             if cleared_nullable:
@@ -628,6 +636,7 @@ class BridgeService:
         values["teamx_base_url"] = validate_base_url(values["teamx_base_url"])
         values.setdefault("feishu_verification_token", "")
         values.setdefault("feishu_encrypt_key", "")
+        values.setdefault("event_type", "websocket")
         values.setdefault("feishu_bot_open_id", "")
         values.setdefault("default_agent_id", None)
         values.setdefault("default_agent_name", "")

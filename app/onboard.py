@@ -17,7 +17,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = ROOT / "data"
@@ -205,7 +208,7 @@ def _load_local_env() -> dict[str, str]:
 def _service_command(port: int = DEFAULT_PORT) -> list[str]:
     python = _venv_python()
     return [
-        str(python), "-m", "uvicorn", "app.main:create_app", "--factory",
+        str(python), "-m", "app.server",
         "--host", DEFAULT_HOST, "--port", str(port),
     ]
 
@@ -258,7 +261,26 @@ def status(port: int = DEFAULT_PORT) -> dict[str, object]:
     }
 
 
-def stop(port: int = DEFAULT_PORT) -> dict[str, object]:
+def _request_shutdown(host: str, port: int, token: str, timeout: float = 3) -> int | None:
+    """Ask the local service to stop through its authenticated lifecycle API."""
+    request = Request(
+        f"http://{host}:{port}/admin/api/shutdown",
+        data=b"",
+        method="POST",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    # Loopback control traffic must never travel through a configured proxy.
+    opener = build_opener(ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return response.status
+    except HTTPError as exc:
+        return exc.code
+    except (URLError, OSError, HTTPException, ValueError):
+        return None
+
+
+def stop(port: int = DEFAULT_PORT, timeout: float = 100) -> dict[str, object]:
     pid = _read_pid()
     if not pid:
         return {"stopped": False, "reason": "没有本项目 PID 记录"}
@@ -271,14 +293,45 @@ def stop(port: int = DEFAULT_PORT) -> dict[str, object]:
             "pid": pid,
             "reason": "PID 存在但本机桥接服务未通过健康检查，可能 PID 已被其他进程复用；为防误杀不自动停止",
         }
-    os.kill(pid, 15)
-    deadline = time.monotonic() + 10
+    token = _load_local_env().get("BRIDGE_ADMIN_TOKEN", "")
+    if not token:
+        return {"stopped": False, "pid": pid, "reason": "缺少本机管理令牌，无法请求优雅关机"}
+    http_status = _request_shutdown(
+        DEFAULT_HOST, port, token, timeout=max(1.0, float(timeout) + 0.2)
+    )
+    if http_status in {401, 403}:
+        return {"stopped": False, "pid": pid, "reason": "本机管理令牌认证失败，未发送终止信号"}
+    if http_status == 409:
+        return {
+            "stopped": False,
+            "pid": pid,
+            "method": "graceful",
+            "reason": "飞书消息尚未处理完，服务保持运行；请稍后重试停止",
+        }
+    if http_status not in {200, 202}:
+        if http_status != 404:
+            return {
+                "stopped": False,
+                "pid": pid,
+                "reason": f"优雅关机接口不可用（HTTP {http_status or '连接失败'}），未发送终止信号",
+            }
+        # Compatibility for pre-0.3.1 installations that predate the control API.
+        os.kill(pid, 15)
+        method = "legacy_signal"
+    else:
+        method = "graceful"
+    deadline = time.monotonic() + max(0, timeout)
     while time.monotonic() < deadline:
         if not _pid_alive(pid):
             PID_FILE.unlink(missing_ok=True)
-            return {"stopped": True, "pid": pid}
+            return {"stopped": True, "pid": pid, "method": method}
         time.sleep(0.2)
-    return {"stopped": False, "pid": pid, "reason": "已发送终止信号，但进程仍在运行；请人工确认"}
+    return {
+        "stopped": False,
+        "pid": pid,
+        "method": method,
+        "reason": "服务仍在运行或消息收尾超时；未强杀进程，请查看 data/bridge.log 或人工确认",
+    }
 
 
 def _read_pid() -> int | None:
@@ -322,6 +375,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = stop(args.port)
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        if args.command == "stop" and not result.get("stopped"):
+            return 1
         return 0
     except (OnboardError, OSError, subprocess.SubprocessError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)

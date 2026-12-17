@@ -1,7 +1,7 @@
 [project]
 name = "feishu-teamx-bridge"
-version = "0.2.0"
-description = "Internal Feishu bot to TeamX digital employee bridge"
+version = "0.3.4"
+description = "Per-user local Feishu bot to TeamX digital employee bridge"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]

@@ -61,12 +61,32 @@ async function loadConnection() {
       else if (name === "is_active") element.checked = currentConnection ? currentConnection.is_active : true;
       else if (name === "feishu_encrypt_key") element.value = "";
       else if (name === "feishu_bot_open_id") element.value = currentConnection?.[name] ?? "";
+      else if (name === "event_type") element.value = currentConnection?.event_type || "websocket";
+      else if (name === "route_mode") element.value = currentConnection?.route_mode || "agent";
       else element.value = currentConnection?.[name] ?? "";
     }
-    text("webhook-url", currentConnection ? `${location.origin}/webhook/feishu/${currentConnection.id}` : "保存连接后显示");
+    text("webhook-url", currentConnection?.event_type === "webhook" ? `${location.origin}/webhook/feishu/${currentConnection.id}` : "长连接模式无需 Webhook 地址");
+    document.getElementById("event-help").textContent = form.elements.event_type.value === "webhook"
+      ? "Webhook 模式需要飞书平台能访问本服务地址；个人电脑通常无法使用，仅建议兼容旧部署。"
+      : "长连接模式只需 App ID 和 App Secret，不需要公网地址。";
     document.querySelector('button[type="submit"]').textContent = currentConnection ? "保存配置" : "创建连接";
     text("save-state", currentConnection ? `当前连接：${currentConnection.name}` : "尚未配置");
+    await refreshFeishuStatus();
   } catch (error) { errorBox.textContent = error.message; }
+}
+
+async function refreshFeishuStatus() {
+  const target = document.getElementById("feishu-status");
+  try {
+    const status = await api("/feishu/status");
+    target.textContent = status.ready
+      ? `飞书长连接：已连接（${status.mode || "websocket"}）`
+      : status.error
+        ? `飞书长连接异常：${status.error}`
+        : `飞书长连接：${status.mode === "disabled" ? "未启用" : "等待连接"}`;
+  } catch (error) {
+    target.textContent = `飞书状态获取失败：${error.message}`;
+  }
 }
 
 form.addEventListener("submit", async event => {
@@ -87,6 +107,22 @@ form.addEventListener("submit", async event => {
     text("save-state", "已保存");
     await loadConnection();
   } catch (error) { errorBox.textContent = error.message; }
+});
+
+form.elements.event_type.addEventListener("change", async () => {
+  document.getElementById("event-help").textContent = form.elements.event_type.value === "webhook"
+    ? "Webhook 模式需要飞书平台能访问本服务地址；个人电脑通常无法使用，仅建议兼容旧部署。"
+    : "长连接模式只需 App ID 和 App Secret，不需要公网地址。";
+  text("webhook-url", form.elements.event_type.value === "webhook" && currentConnection ? `${location.origin}/webhook/feishu/${currentConnection.id}` : "长连接模式无需 Webhook 地址");
+});
+
+document.getElementById("restart-feishu").addEventListener("click", async () => {
+  try {
+    await api("/feishu/restart", { method: "POST" });
+    await refreshFeishuStatus();
+  } catch (error) {
+    text("feishu-status", `重连失败：${error.message}`);
+  }
 });
 
 document.getElementById("discover").addEventListener("click", async () => {

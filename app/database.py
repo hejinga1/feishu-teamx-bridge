@@ -1,6 +1,6 @@
 """SQLite schema and connection helpers.
 
-SQLite is appropriate for a single-company internal deployment. Run migrations
+SQLite is appropriate for a per-user local deployment. Run migrations
 with `python -m app.database upgrade` before starting the service.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .config import Settings
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS connections (
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS connections (
     feishu_app_secret_encrypted TEXT NOT NULL,
     feishu_verification_token TEXT NOT NULL DEFAULT '',
     feishu_encrypt_key TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL DEFAULT 'websocket',
     feishu_bot_open_id TEXT NOT NULL DEFAULT '',
     feishu_bot_name TEXT NOT NULL DEFAULT 'TeamX 助手',
     default_agent_id TEXT,
@@ -142,6 +143,9 @@ def init_db(settings: Settings) -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(connections)")}
         if "feishu_bot_open_id" not in columns:
             conn.execute("ALTER TABLE connections ADD COLUMN feishu_bot_open_id TEXT NOT NULL DEFAULT ''")
+        if "event_type" not in columns:
+            # Preserve the receive mode of existing v0.2.0 installations.
+            conn.execute("ALTER TABLE connections ADD COLUMN event_type TEXT NOT NULL DEFAULT 'webhook'")
         conn.execute(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES ('schema_version', ?)",
             (str(SCHEMA_VERSION),),

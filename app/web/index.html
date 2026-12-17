@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div><strong>飞书—TeamX 连接管理</strong><span class="muted">公司内网自托管版</span></div>
+    <div><strong>飞书—TeamX 连接管理</strong><span class="muted">个人本地运行版</span></div>
     <button id="logout" class="secondary">清除管理令牌</button>
   </header>
   <main>
@@ -56,12 +56,19 @@
               <option value="squad">交给数字团队（由团队内部继续分派）</option>
             </select>
           </label>
+          <label>飞书消息接收方式
+            <select name="event_type">
+              <option value="websocket">WebSocket 长连接（推荐，本机运行无需公网）</option>
+              <option value="webhook">Webhook 回调（兼容旧版，不推荐本机使用）</option>
+            </select>
+          </label>
           <div class="actions">
             <button id="discover" type="button" class="secondary">测试连接并发现员工/团队</button>
             <button type="submit">保存配置</button>
           </div>
           <pre id="discovery" class="result" hidden></pre>
           <details><summary>飞书应用</summary>
+            <p id="event-help" class="muted">长连接模式只需 App ID 和 App Secret，不需要公网地址。</p>
             <div class="grid two">
               <label>App ID<input name="feishu_app_id" required></label>
               <label>App Secret<input name="feishu_app_secret" type="password" autocomplete="new-password" placeholder="留空则保持原密钥"></label>
@@ -70,7 +77,9 @@
               <label>机器人 open_id（群聊@识别）<input name="feishu_bot_open_id" placeholder="ou_..."></label>
               <label class="check"><input name="discover_bot_identity" type="checkbox" checked> 测试连接时自动获取机器人身份</label>
             </div>
-            <p class="muted">Webhook 地址：<code id="webhook-url">—</code></p>
+            <p class="muted">Webhook 地址（仅 Webhook 模式）：<code id="webhook-url">—</code></p>
+            <button id="restart-feishu" type="button" class="secondary">重连飞书长连接</button>
+            <span id="feishu-status" class="muted"></span>
           </details>
           <details><summary>访问控制（留空表示不限制）</summary>
             <label>允许的会话 ID（每行一个）<textarea name="allowed_chat_ids" rows="3"></textarea></label>

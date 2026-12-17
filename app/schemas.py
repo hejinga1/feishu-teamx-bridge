@@ -40,6 +40,7 @@ class ConnectionCreate(BaseModel):
     default_squad_id: str | None = Field(default=None, min_length=1)
     default_squad_name: str = ""
     route_mode: RouteMode = "agent"
+    event_type: Literal["webhook", "websocket"] = "websocket"
     allowed_chat_ids: list[str] = Field(default_factory=list)
     allowed_open_ids: list[str] = Field(default_factory=list)
     is_active: bool = True
@@ -75,6 +76,7 @@ class ConnectionUpdate(BaseModel):
     feishu_encrypt_key: str | None = None
     feishu_bot_open_id: str | None = None
     feishu_bot_name: str | None = None
+    event_type: Literal["webhook", "websocket"] | None = None
     default_agent_id: str | None = None
     default_agent_name: str | None = None
     default_squad_id: str | None = None

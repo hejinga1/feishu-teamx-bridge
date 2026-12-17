@@ -86,6 +86,107 @@ def test_stop_refuses_unhealthy_pid(sandbox, monkeypatch):
     assert "PID" in result["reason"]
 
 
+def test_stop_requests_authenticated_graceful_shutdown(sandbox, monkeypatch):
+    (sandbox / "data" / "bridge.pid").write_text("12345")
+    (sandbox / ".env").write_text("BRIDGE_ADMIN_TOKEN=local-secret\n")
+    seen = {}
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(onboard, "_read_health", lambda host, port: {"status": "ok"})
+    monkeypatch.setattr(onboard.time, "sleep", lambda seconds: None)
+
+    def fake_request(host, port, token, timeout=3):
+        seen.update(host=host, port=port, token=token, timeout=timeout)
+        return 202
+
+    monkeypatch.setattr(onboard, "_request_shutdown", fake_request, raising=False)
+    alive = iter([True, False])
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: next(alive))
+    result = onboard.stop(port=18087)
+    assert result["stopped"] is True
+    assert result["method"] == "graceful"
+    assert seen == {
+        "host": "127.0.0.1", "port": 18087,
+        "token": "local-secret", "timeout": 100.2,
+    }
+    assert "local-secret" not in json.dumps(result)
+
+
+def test_stop_reports_incomplete_drain_without_killing(sandbox, monkeypatch):
+    (sandbox / "data" / "bridge.pid").write_text("12345")
+    (sandbox / ".env").write_text("BRIDGE_ADMIN_TOKEN=local-secret\n")
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(onboard, "_read_health", lambda host, port: {"status": "ok"})
+    monkeypatch.setattr(onboard, "_request_shutdown", lambda *args, **kwargs: 409, raising=False)
+    monkeypatch.setattr(
+        onboard.os, "kill", lambda *args: pytest.fail("排空未完成时不得发送终止信号")
+    )
+
+    result = onboard.stop(port=18087)
+
+    assert result["stopped"] is False
+    assert result["method"] == "graceful"
+    assert "尚未处理完" in result["reason"]
+
+
+def test_stop_refuses_authentication_failure_without_killing(sandbox, monkeypatch):
+    (sandbox / "data" / "bridge.pid").write_text("12345")
+    (sandbox / ".env").write_text("BRIDGE_ADMIN_TOKEN=local-secret\n")
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(onboard, "_read_health", lambda host, port: {"status": "ok"})
+    monkeypatch.setattr(onboard, "_request_shutdown", lambda *args, **kwargs: 401, raising=False)
+    monkeypatch.setattr(
+        onboard.os, "kill", lambda *args: pytest.fail("认证失败时不得强制停止服务")
+    )
+    result = onboard.stop(port=18087)
+    assert result["stopped"] is False
+    assert "认证" in result["reason"]
+
+
+def test_stop_falls_back_to_signal_for_legacy_service(sandbox, monkeypatch):
+    (sandbox / "data" / "bridge.pid").write_text("12345")
+    (sandbox / ".env").write_text("BRIDGE_ADMIN_TOKEN=local-secret\n")
+    sent = []
+    monkeypatch.setattr(onboard, "_read_health", lambda host, port: {"status": "ok"})
+    monkeypatch.setattr(onboard, "_request_shutdown", lambda *args, **kwargs: 404, raising=False)
+    monkeypatch.setattr(onboard.os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    monkeypatch.setattr(onboard.time, "sleep", lambda seconds: None)
+    alive = iter([True, False])
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: next(alive))
+    result = onboard.stop(port=18087)
+    assert result["stopped"] is True
+    assert result["method"] == "legacy_signal"
+    assert sent == [(12345, 15)]
+
+
+def test_stop_does_not_force_kill_after_graceful_timeout(sandbox, monkeypatch):
+    (sandbox / "data" / "bridge.pid").write_text("12345")
+    (sandbox / ".env").write_text("BRIDGE_ADMIN_TOKEN=local-secret\n")
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(onboard, "_read_health", lambda host, port: {"status": "ok"})
+    monkeypatch.setattr(onboard, "_request_shutdown", lambda *args, **kwargs: 202, raising=False)
+    monkeypatch.setattr(
+        onboard.os, "kill", lambda *args: pytest.fail("优雅关机超时后不得强杀服务")
+    )
+    result = onboard.stop(port=18087, timeout=0)
+    assert result["stopped"] is False
+    assert "超时" in result["reason"]
+
+
+def test_stop_command_returns_nonzero_when_drain_is_incomplete(sandbox, monkeypatch, capsys):
+    (sandbox / "data" / "bridge.pid").write_text("12345")
+    (sandbox / ".env").write_text("BRIDGE_ADMIN_TOKEN=local-secret\n")
+    monkeypatch.setattr(onboard, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(onboard, "_read_health", lambda host, port: {"status": "ok"})
+    monkeypatch.setattr(onboard, "_request_shutdown", lambda *args, **kwargs: 409)
+
+    exit_code = onboard.main(["stop"])
+
+    assert exit_code == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["stopped"] is False
+    assert "尚未处理完" in output["reason"]
+
+
 def test_start_foreground_executes_service(sandbox, monkeypatch):
     (sandbox / ".env").write_text("BRIDGE_ENCRYPTION_KEY=x\nBRIDGE_ADMIN_TOKEN=y\n")
     python = sandbox / ".venv" / ("Scripts/python.exe" if onboard.os.name == "nt" else "bin/python")

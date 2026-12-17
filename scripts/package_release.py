@@ -46,7 +46,7 @@ def build(version: str) -> tuple[Path, str, int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="构建干净的飞书—TeamX 交付 ZIP")
-    parser.add_argument("--version", required=True, help="例如 0.2.0")
+    parser.add_argument("--version", required=True, help="例如 0.3.4")
     args = parser.parse_args()
     archive, digest, count = build(args.version)
     print(json.dumps({"artifact": str(archive.resolve()), "sha256": digest, "file_count": count}, ensure_ascii=False, indent=2))

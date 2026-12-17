@@ -39,7 +39,7 @@ def settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture
 def app(settings: Settings):
-    return create_app(settings, start_worker=False)
+    return create_app(settings, start_worker=False, start_feishu=False)
 
 
 @pytest.fixture
@@ -68,6 +68,7 @@ def connection_payload(**overrides):
         "default_agent_id": AGENT_ID,
         "default_agent_name": "仿真工程师",
         "route_mode": "agent",
+        "event_type": "webhook",
     }
     payload.update(overrides)
     return payload

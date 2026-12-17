@@ -42,4 +42,6 @@ def public_connection(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     # The line above always sees the encrypted field; list queries supply a marker.
     if "feishu_secret_configured" in item:
         item["feishu_credentials_configured"] = bool(item.pop("feishu_secret_configured"))
+    if "feishu_app_secret_configured" in item:
+        item["feishu_credentials_configured"] = bool(item.pop("feishu_app_secret_configured"))
     return item
